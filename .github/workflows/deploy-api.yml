@@ -1,0 +1,52 @@
+# API（FastAPI）を Azure の関数アプリに送る指示書
+# main に backend/ の変更が入ったときに動く。Actions の画面から手で動かすこともできる（workflow_dispatch）
+#
+# 送り元：https://github.com/Otagiri-Y/20261104_step3-1_12 の main
+# GitHub に入れておくもの（このリポジトリの Settings → Secrets and variables → Actions）
+#   Variables：AZURE_FUNCTIONAPP_NAME  … 関数アプリの名前（配布表の BE リソース名）
+#   Secrets  ：AZURE_FUNCTIONAPP_PUBLISH_PROFILE … 関数アプリの「発行プロファイル」の中身（送ってよいことを示す鍵）
+# DB の接続情報は、ここにも GitHub にも入れない。関数アプリの環境変数にだけ、人が入れる
+name: Deploy API (Azure Functions)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy-api.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # 壊れたものを本番に出さない。テストはメモリ上の SQLite で動き、班の DB にはつながない
+      - name: テスト
+        run: |
+          pip install -r requirements.txt
+          pytest -q
+
+      # backend/ の中身だけを固める。テスト・SQL・キャッシュ・.env は送らない
+      - name: 送るものを zip にまとめる
+        run: >
+          zip -qr ../release.zip .
+          -x ".venv/*" "tests/*" "sql/*" ".pytest_cache/*" "*__pycache__*" ".env" "pytest.ini"
+
+      # Flex 従量課金のプランなので sku: flex。パッケージは Azure 側で pip install する（remote-build）
+      - name: 関数アプリに送る
+        uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ vars.AZURE_FUNCTIONAPP_NAME }}
+          package: release.zip
+          publish-profile: ${{ secrets.AZURE_FUNCTIONAPP_PUBLISH_PROFILE }}
+          sku: flex
+          remote-build: true
