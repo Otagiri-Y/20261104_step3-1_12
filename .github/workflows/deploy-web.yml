@@ -1,0 +1,63 @@
+# 画面（Next.js）を Azure の Web アプリ（App Service）に送る指示書
+# main に giftia-frontend/ の変更が入ったときに動く。Actions の画面から手で動かすこともできる（workflow_dispatch）
+#
+# 送り元：https://github.com/Otagiri-Y/20261104_step3-1_12 の main
+# GitHub に入れておくもの（このリポジトリの Settings → Secrets and variables → Actions）
+#   Variables：AZURE_WEBAPP_NAME   … Web アプリの名前（配布表の FE リソース名）
+#              NEXT_PUBLIC_API_URL … API の住所（https://関数アプリの既定のドメイン。末尾の / は付けない）
+#   Secrets  ：AZURE_WEBAPP_PUBLISH_PROFILE … Web アプリの「発行プロファイル」の中身
+# NEXT_PUBLIC_ の値は build のときに画面へ埋め込まれ、ブラウザに配られる（秘密は入れない）
+name: Deploy Web (App Service)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "giftia-frontend/**"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: giftia-frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: giftia-frontend/package-lock.json
+
+      # API の住所が空のまま組み立てると、画面が localhost を呼んでしまう。先に止める
+      - name: API の住所が入っているか確かめる
+        env:
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
+        run: |
+          if [ -z "$NEXT_PUBLIC_API_URL" ]; then
+            echo "Variables に NEXT_PUBLIC_API_URL がありません（Settings → Secrets and variables → Actions → Variables）"
+            exit 1
+          fi
+
+      - name: 入れて・確かめて・組み立てる
+        env:
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+      # .next/（組み立てた結果）と node_modules ごと送る。点で始まるフォルダも入るように「.」で固める
+      - name: 送るものを zip にまとめる
+        run: zip -qr ../release.zip . -x "node_modules/.cache/*" ".next/cache/*"
+
+      - name: Web アプリに送る
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: release.zip
+          clean: true
