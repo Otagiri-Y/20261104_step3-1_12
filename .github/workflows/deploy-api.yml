@@ -27,7 +27,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.14"
 
       # 壊れたものを本番に出さない。テストはメモリ上の SQLite で動き、班の DB にはつながない
       - name: テスト
